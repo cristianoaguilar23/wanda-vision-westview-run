@@ -1,1 +1,118 @@
+name: Gerar APK Android - Westview Run
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'Wanda_Vision_Westview_Run_Base_410_Revisada.zip'
+      - '.github/workflows/android-export.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  export-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Baixar ZIP do repositório
+        uses: actions/checkout@v4
+
+      - name: Extrair projeto automaticamente
+        run: |
+          set -euo pipefail
+          mkdir -p _project
+          unzip -q Wanda_Vision_Westview_Run_Base_410_Revisada.zip -d _project
+          test -f _project/project.godot
+          test -f _project/Main.tscn
+
+      - name: Preparar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar componentes Android
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "cmdline-tools;latest" "cmake;3.10.2.4988404" "ndk;23.2.8568313"
+
+      - name: Instalar Godot 4.3 e templates Android
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip -o godot.zip
+          unzip -q godot.zip
+          sudo install -m 0755 Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 https://github.com/godotengine/godot-builds/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -o templates.tpz
+          mkdir templates
+          unzip -q templates.tpz -d templates
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          cp -a templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+          test -f "$HOME/.local/share/godot/export_templates/4.3.stable/android_debug.apk"
+          godot --version
+
+      - name: Configurar assinatura de depuração
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US" -deststoretype JKS
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$HOME/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Conferir projeto e referências
+        working-directory: _project
+        run: python3 scripts/ci_preflight.py
+
+      - name: Importar recursos e validar scripts Godot
+        working-directory: _project
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path . --quit --verbose 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
+          ! grep -E "SCRIPT ERROR:|Parse Error:|ERROR: Failed to load script" "$RUNNER_TEMP/godot-import.log"
+
+      - name: Exportar e validar APK
+        working-directory: _project
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          godot --headless --path . --export-debug Android build/WestviewRun-debug.apk 2>&1 | tee "$RUNNER_TEMP/godot-export.log"
+          ! grep -E "SCRIPT ERROR:|Parse Error:|ERROR: Failed to load script|Export failed" "$RUNNER_TEMP/godot-export.log"
+          test -s build/WestviewRun-debug.apk
+          unzip -t build/WestviewRun-debug.apk >/dev/null
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose build/WestviewRun-debug.apk
+          sha256sum build/WestviewRun-debug.apk > build/SHA256SUMS.txt
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Westview-Run-APK-Android
+          path: |
+            _project/build/WestviewRun-debug.apk
+            _project/build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Salvar logs de diagnóstico
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Westview-Run-build-logs
+          path: |
+            ${{ runner.temp }}/godot-import.log
+            ${{ runner.temp }}/godot-export.log
+          if-no-files-found: ignore
+          retention-days: 7
+          
