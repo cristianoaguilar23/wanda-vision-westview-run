@@ -1,4 +1,3 @@
-
 name: Gerar APK Android - Westview Run
 
 on:
@@ -6,7 +5,7 @@ on:
   push:
     branches: [main, master]
     paths:
-      - 'Wanda_Vision_Westview_Run_Base_410_Revisada.zip'
+      - 'Wanda_Vision_Westview_Run_Base_410_Corrigida.zip'
       - '.github/workflows/android-export.yml'
 
 permissions:
@@ -24,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _project
-          unzip -q Wanda_Vision_Westview_Run_Base_410_Revisada.zip -d _project
+          unzip -q Wanda_Vision_Westview_Run_Base_410_Corrigida.zip -d _project
           test -f _project/project.godot
           test -f _project/Main.tscn
 
